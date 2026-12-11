@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "autosell",
+  "version": "1.0.0",
+  "name": "AutoSell",
+  "description": "Repeats your last command and clicks confirm.",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.tryna.autosell.AutoSell"] },
+  "depends": { "minecraft": "1.21.11", "fabricloader": ">=0.18.0", "fabric-api": "*", "java": ">=21" }
+}
