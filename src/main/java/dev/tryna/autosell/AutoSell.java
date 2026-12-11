@@ -7,6 +7,11 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.dialog.DialogScreen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -15,8 +20,6 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
-
-import java.util.Locale;
 
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal;
@@ -115,6 +118,19 @@ public class AutoSell implements ClientModInitializer {
             return;
         }
 
+        // The "Are you sure?" popup with No / Yes buttons
+        if (client.screen instanceof DialogScreen<?> dialog) {
+            if (menuSeen == 0) menuSeen = now;
+            if (now - menuSeen < clickDelay) return;
+            AbstractButton yes = findYes(dialog);
+            if (yes != null && yes.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0))) {
+                waitingForMenu = false;
+                misses = 0;
+                nextAction = now + interval;
+                return;
+            }
+        }
+
         if (client.screen instanceof AbstractContainerScreen<?> screen) {
             if (menuSeen == 0) menuSeen = now;
             if (now - menuSeen < clickDelay) return;
@@ -131,15 +147,62 @@ public class AutoSell implements ClientModInitializer {
         }
 
         if (now > timeout) {
+            if (misses == 0) report(client);
             waitingForMenu = false;
             nextAction = now + interval;
             if (++misses >= MAX_MISSES) stop(client, "stopped: no confirm button found 5 times in a row");
         }
     }
 
+    // Looks through the popup, including nested panels, for the Yes button
+    private AbstractButton findYes(ContainerEventHandler parent) {
+        for (GuiEventListener child : parent.children()) {
+            if (child instanceof AbstractButton button) {
+                String label = plain(button.getMessage().getString()).trim();
+                if (label.equals("yes") || label.equals("confirm")) return button;
+            }
+            if (child instanceof ContainerEventHandler inner) {
+                AbstractButton found = findYes(inner);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private boolean isConfirm(ItemStack item) {
         if (item.isEmpty()) return false;
-        String name = item.getHoverName().getString().toLowerCase(Locale.ROOT);
-        return item.is(Items.LIME_STAINED_GLASS_PANE) || name.contains("confirm") || name.equals("yes");
+        String name = plain(item.getHoverName().getString());
+        if (name.contains("cancel") || name.contains("decline")) return false;
+        return item.is(Items.LIME_STAINED_GLASS_PANE) || item.is(Items.GREEN_STAINED_GLASS_PANE)
+            || name.contains("confirm") || name.contains("accept") || name.contains("yes");
+    }
+
+    // Turns small caps lettering into normal lowercase letters
+    private String plain(String text) {
+        String small = "\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\u01eb\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21x\u028f\u1d22";
+        StringBuilder out = new StringBuilder();
+        for (char c : text.toCharArray()) {
+            int i = small.indexOf(c);
+            out.append(i >= 0 ? (char) ('a' + i) : Character.toLowerCase(c));
+        }
+        return out.toString();
+    }
+
+    // Says what was on screen when no confirm button was found
+    private void report(Minecraft client) {
+        if (!(client.screen instanceof AbstractContainerScreen<?> screen)) {
+            say(client, client.screen == null ? "debug: no menu opened" : "debug: popup is not a chest-style menu: " + screenTitle(client));
+            return;
+        }
+        say(client, "debug: menu \"" + screenTitle(client) + "\"");
+        for (Slot slot : screen.getMenu().slots) {
+            if (slot.container != client.player.getInventory() && !slot.getItem().isEmpty()) {
+                say(client, slot.index + ": " + slot.getItem().getItem() + " \"" + slot.getItem().getHoverName().getString() + "\"");
+            }
+        }
+    }
+
+    private String screenTitle(Minecraft client) {
+        return client.screen.getTitle().getString();
     }
 }
